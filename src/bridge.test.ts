@@ -20,7 +20,8 @@ function createFakeSpicetify() {
 	const notifications: string[] = []
 	let skipped = 0
 	let paused = false
-	const listeners = new Map<string, Set<() => void>>()
+	let progressMs = 42000
+	const listeners = new Map<string, Set<(event?: any) => void>>()
 
 	const sp: SpicetifyGlobal = {
 		async addToQueue(tracks) {
@@ -43,7 +44,7 @@ function createFakeSpicetify() {
 				},
 				isPaused: false,
 			},
-			getProgress: () => 42000,
+			getProgress: () => progressMs,
 			next() {
 				skipped += 1
 			},
@@ -142,8 +143,11 @@ function createFakeSpicetify() {
 		get paused() {
 			return paused
 		},
-		emit(event: string) {
-			for (const cb of listeners.get(event) ?? []) cb()
+		setProgress(ms: number) {
+			progressMs = ms
+		},
+		emit(event: string, data?: unknown) {
+			for (const cb of listeners.get(event) ?? []) cb({ data })
 		},
 	}
 }
@@ -253,6 +257,9 @@ describe('TwirBridgeClient end-to-end over real WebSocket', () => {
 		const hello = await waitForFrame((f) => f.type === 'hello')
 		expect(hello.deviceName).toBe('Lanore PC')
 		expect(hello.spotifyUserName).toBe('Lanore')
+		expect(hello.playback?.item?.name).toBe('Current Song')
+		expect(hello.playback?.progressMs).toBe(42000)
+		expect(hello.playback?.isPlaying).toBe(true)
 
 		// Wait until welcome transitions state to connected.
 		await new Promise((r) => setTimeout(r, 30))
@@ -311,9 +318,45 @@ describe('TwirBridgeClient end-to-end over real WebSocket', () => {
 		})
 		expect(fake.removed).toEqual(['spotify:track:5PFT4URNOdk6z6H3wzuySZ'])
 
-		// Player songchange event notifies the server.
+		// Player songchange event pushes the updated playback snapshot immediately.
+		if (fake.sp.Player?.data?.item) {
+			fake.sp.Player.data.item = {
+				uri: 'spotify:track:next2',
+				name: 'Next Song',
+				artists: [{ name: 'Artist B' }],
+				album: { name: 'Album B', images: [{ url: 'https://img/b.jpg' }] },
+				duration: { milliseconds: 210000 },
+			}
+		}
+		fake.setProgress(1000)
 		fake.emit('songchange')
-		const stateChanged = await waitForFrame((f) => f.type === 'stateChanged')
-		expect(stateChanged.type).toBe('stateChanged')
+		const stateChanged = await waitForFrame(
+			(f) => f.type === 'stateChanged' && f.playback?.item?.name === 'Next Song'
+		)
+		expect(stateChanged.playback.progressMs).toBe(1000)
+		expect(stateChanged.playback.isPlaying).toBe(true)
+
+		// Normal progress tick (< 1500ms drift) does not spam stateChanged.
+		const countBeforeTick = receivedFrames.filter((f) => f.type === 'stateChanged').length
+		fake.setProgress(1500)
+		fake.emit('onprogress', 1500)
+		await new Promise((r) => setTimeout(r, 40))
+		expect(receivedFrames.filter((f) => f.type === 'stateChanged').length).toBe(countBeforeTick)
+
+		// Seeking (> 1500ms jump) immediately pushes stateChanged with the new progressMs.
+		fake.setProgress(95000)
+		fake.emit('onprogress', 95000)
+		const seekFrame = await waitForFrame(
+			(f) => f.type === 'stateChanged' && f.playback?.progressMs === 95000
+		)
+		expect(seekFrame.playback.item.name).toBe('Next Song')
+
+		// Play/pause toggle pushes paused state immediately.
+		fake.sp.Player?.pause?.()
+		fake.emit('onplaypause')
+		const pauseFrame = await waitForFrame(
+			(f) => f.type === 'stateChanged' && f.playback?.isPlaying === false
+		)
+		expect(pauseFrame.playback.isPlaying).toBe(false)
 	})
 })

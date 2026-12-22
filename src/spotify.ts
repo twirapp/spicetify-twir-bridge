@@ -88,6 +88,7 @@ export interface SpotifyAdapter {
 	getUserName(): Promise<string | undefined>
 	notify(message: string, isError?: boolean): void
 	subscribePlaybackChanges(listener: () => void): () => void
+	subscribeProgress(listener: (progressMs: number) => void): () => void
 }
 
 function trackIdFromUri(uri: string): string {
@@ -357,6 +358,20 @@ export function createSpicetifyAdapter(getSpicetify: () => SpicetifyGlobal): Spo
 			return () => {
 				sp.Player?.removeEventListener?.('songchange', listener)
 				sp.Player?.removeEventListener?.('onplaypause', listener)
+			}
+		},
+
+		subscribeProgress(listener: (progressMs: number) => void): () => void {
+			const sp = getSpicetify()
+			const handler = (event?: { data?: number }) => {
+				const raw = typeof event?.data === 'number' ? event.data : sp.Player?.getProgress?.()
+				if (typeof raw === 'number' && Number.isFinite(raw)) {
+					listener(Math.max(0, Math.round(raw)))
+				}
+			}
+			sp.Player?.addEventListener?.('onprogress', handler as () => void)
+			return () => {
+				sp.Player?.removeEventListener?.('onprogress', handler as () => void)
 			}
 		},
 	}

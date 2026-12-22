@@ -1,4 +1,4 @@
-export const EXTENSION_VERSION = '1.0.0'
+export const EXTENSION_VERSION = '1.1.0'
 export const DEFAULT_SERVER_URL = 'wss://twir.app/socket/spotify-bridge'
 export const DEFAULT_DEVICE_NAME = 'Spicetify Desktop'
 
@@ -44,8 +44,9 @@ export type ClientFrame =
 			clientVersion: string
 			deviceName: string
 			spotifyUserName?: string
+			playback?: BridgePlayback | null
 	  }
-	| { type: 'heartbeat' }
+	| { type: 'heartbeat'; playback?: BridgePlayback | null }
 	| { type: 'result'; id: string; ok: true; data: unknown }
 	| { type: 'result'; id: string; ok: false; error: string }
-	| { type: 'stateChanged' }
+	| { type: 'stateChanged'; playback: BridgePlayback | null }

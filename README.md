@@ -5,6 +5,7 @@ Connects your local **Spotify Desktop** client directly to [Twir](https://twir.a
 ## Features
 
 - **No Spotify Premium required:** queues and controls playback directly through the local Spotify Desktop client via Spicetify.
+- **Real-time Now Playing & `!song` sync:** streams track switches, play/pause, and timeline seeks instantly to Twir's Now Playing overlay and chat commands without polling delays.
 - **Real queue removal:** cancelling a queued song removes it directly from your Spotify queue instead of waiting to skip it when it starts playing.
 - **Zero Web API rate limits:** track lookups use Spotify's desktop GraphQL client with automatic fallback.
 - **Live dashboard status:** Twir Dashboard shows when your Spicetify Bridge is connected.

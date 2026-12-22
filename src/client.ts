@@ -26,6 +26,10 @@ type WebSocketFactory = (url: string) => WebSocket
 const INITIAL_RECONNECT_MS = 1_000
 const MAX_RECONNECT_MS = 30_000
 const DEFAULT_HEARTBEAT_MS = 10_000
+/** Minimum unexpected progress jump (ms) treated as a user seek. */
+const SEEK_DETECT_THRESHOLD_MS = 1_500
+/** Throttle rapid seek pushes while dragging the progress bar. */
+const SEEK_PUSH_THROTTLE_MS = 250
 
 export function buildSocketUrl(serverUrl: string, apiKey: string): string {
 	const url = new URL(serverUrl)
@@ -40,6 +44,11 @@ export class TwirBridgeClient {
 	private reconnectDelayMs = INITIAL_RECONNECT_MS
 	private shouldReconnect = false
 	private unsubscribePlayback: (() => void) | null = null
+	private unsubscribeProgress: (() => void) | null = null
+	private lastProgressMs: number | null = null
+	private lastProgressAtMs = 0
+	private lastProgressPlaying = false
+	private lastSeekPushAtMs = 0
 	private listeners = new Set<StateListener>()
 	private snapshot: BridgeStateSnapshot = {
 		state: 'disconnected',
@@ -153,13 +162,18 @@ export class TwirBridgeClient {
 	}
 
 	private async sendHello(ws: WebSocket): Promise<void> {
-		const spotifyUserName = await this.spotify.getUserName()
+		const [spotifyUserName, playback] = await Promise.all([
+			this.spotify.getUserName(),
+			this.spotify.playback(this.config.deviceName).catch(() => null),
+		])
 		if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+		this.recordProgressBaseline(playback)
 		this.sendFrame(ws, {
 			type: 'hello',
 			clientVersion: EXTENSION_VERSION,
 			deviceName: this.config.deviceName,
 			...(spotifyUserName ? { spotifyUserName } : {}),
+			playback,
 		})
 	}
 
@@ -238,10 +252,29 @@ export class TwirBridgeClient {
 	private startHeartbeat(intervalMs: number): void {
 		this.stopHeartbeat()
 		this.heartbeatTimer = setInterval(() => {
-			if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-				this.sendFrame(this.ws, { type: 'heartbeat' })
-			}
+			if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+			void this.sendHeartbeat(this.ws)
 		}, intervalMs)
+	}
+
+	private async sendHeartbeat(ws: WebSocket): Promise<void> {
+		const playback = await this.spotify.playback(this.config.deviceName).catch(() => null)
+		if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+		this.recordProgressBaseline(playback)
+		this.sendFrame(ws, { type: 'heartbeat', playback })
+	}
+
+	private async pushStateChanged(ws: WebSocket): Promise<void> {
+		const playback = await this.spotify.playback(this.config.deviceName).catch(() => null)
+		if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+		this.recordProgressBaseline(playback)
+		this.sendFrame(ws, { type: 'stateChanged', playback })
+	}
+
+	private recordProgressBaseline(playback: { isPlaying: boolean; progressMs: number } | null): void {
+		this.lastProgressPlaying = Boolean(playback?.isPlaying)
+		this.lastProgressMs = playback ? playback.progressMs : null
+		this.lastProgressAtMs = Date.now()
 	}
 
 	private stopHeartbeat(): void {
@@ -286,7 +319,27 @@ export class TwirBridgeClient {
 		this.detachPlaybackListener()
 		this.unsubscribePlayback = this.spotify.subscribePlaybackChanges(() => {
 			if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-				this.sendFrame(this.ws, { type: 'stateChanged' })
+				void this.pushStateChanged(this.ws)
+			}
+		})
+		this.unsubscribeProgress = this.spotify.subscribeProgress((progressMs) => {
+			if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+			const now = Date.now()
+			if (this.lastProgressMs === null) {
+				this.lastProgressMs = progressMs
+				this.lastProgressAtMs = now
+				return
+			}
+			const elapsed = this.lastProgressPlaying ? Math.max(0, now - this.lastProgressAtMs) : 0
+			const expected = this.lastProgressMs + elapsed
+			const drift = Math.abs(progressMs - expected)
+
+			this.lastProgressMs = progressMs
+			this.lastProgressAtMs = now
+
+			if (drift >= SEEK_DETECT_THRESHOLD_MS && now - this.lastSeekPushAtMs >= SEEK_PUSH_THROTTLE_MS) {
+				this.lastSeekPushAtMs = now
+				void this.pushStateChanged(this.ws)
 			}
 		})
 	}
@@ -294,6 +347,10 @@ export class TwirBridgeClient {
 	private detachPlaybackListener(): void {
 		this.unsubscribePlayback?.()
 		this.unsubscribePlayback = null
+		this.unsubscribeProgress?.()
+		this.unsubscribeProgress = null
+		this.lastProgressMs = null
+		this.lastProgressPlaying = false
 	}
 
 	private setState(
