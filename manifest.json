@@ -1,0 +1,25 @@
+[
+  {
+    "name": "Twir Spotify Bridge",
+    "description": "Connects your local Spotify Desktop client to Twir Song Requests. Works on both Free and Premium Spotify accounts.",
+    "branch": "marketplace",
+    "preview": "preview.png",
+    "main": "twir-bridge.js",
+    "readme": "README.md",
+    "authors": [
+      {
+        "name": "Twir",
+        "url": "https://github.com/twirapp"
+      }
+    ],
+    "tags": [
+      "twir",
+      "twitch",
+      "song-requests",
+      "queue",
+      "stream",
+      "integration",
+      "bridge"
+    ]
+  }
+]

@@ -1,0 +1,17 @@
+{
+  "name": "@twirapp/spicetify-twir-bridge",
+  "version": "1.0.0",
+  "description": "Connects your local Spotify Desktop client to Twir for Song Requests — works on both Free and Premium Spotify accounts.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/index.ts --outfile dist/twir-bridge.js --target browser --format iife --minify",
+    "build:dev": "bun build src/index.ts --outfile dist/twir-bridge.js --target browser --format iife",
+    "test": "bun test",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5.8.0"
+  }
+}

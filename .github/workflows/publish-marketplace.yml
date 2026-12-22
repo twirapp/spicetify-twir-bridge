@@ -1,0 +1,32 @@
+name: Publish to Marketplace Branch
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - run: bun run typecheck
+      - run: bun run build
+      - name: Publish marketplace branch
+        run: |
+          mkdir -p /tmp/marketplace
+          cp dist/twir-bridge.js manifest.json README.md preview.png /tmp/marketplace/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan marketplace
+          git rm -rf .
+          cp /tmp/marketplace/* .
+          git add twir-bridge.js manifest.json README.md preview.png
+          git commit -m "chore: publish marketplace bundle"
+          git push origin marketplace --force
