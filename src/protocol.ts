@@ -1,4 +1,4 @@
-export const EXTENSION_VERSION = '1.1.0'
+export const EXTENSION_VERSION = '1.2.0'
 export const DEFAULT_SERVER_URL = 'wss://twir.app/socket/spotify-bridge'
 export const DEFAULT_DEVICE_NAME = 'Spicetify Desktop'
 

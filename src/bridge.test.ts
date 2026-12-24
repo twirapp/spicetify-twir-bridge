@@ -358,5 +358,42 @@ describe('TwirBridgeClient end-to-end over real WebSocket', () => {
 			(f) => f.type === 'stateChanged' && f.playback?.isPlaying === false
 		)
 		expect(pauseFrame.playback.isPlaying).toBe(false)
+
+		// Delayed Player.data update after songchange is caught by the 100ms resync check.
+		fake.sp.Player?.play?.()
+		fake.emit('songchange')
+		setTimeout(() => {
+			if (fake.sp.Player?.data) {
+				fake.sp.Player.data.item = {
+					uri: 'spotify:track:delayed3',
+					name: 'Delayed Song',
+					artists: [{ name: 'Artist C' }],
+					album: { name: 'Album C', images: [{ url: 'https://img/c.jpg' }] },
+					duration: { milliseconds: 180000 },
+				}
+			}
+			fake.setProgress(50)
+		}, 30)
+		const delayedFrame = await waitForFrame(
+			(f) => f.type === 'stateChanged' && f.playback?.item?.uri === 'spotify:track:delayed3'
+		)
+		expect(delayedFrame.playback.item.name).toBe('Delayed Song')
+
+		// Track URI change with small progress delta (< 1500ms) is still caught on onprogress.
+		if (fake.sp.Player?.data) {
+			fake.sp.Player.data.item = {
+				uri: 'spotify:track:progress4',
+				name: 'Caught On Progress',
+				artists: [{ name: 'Artist D' }],
+				album: { name: 'Album D', images: [{ url: 'https://img/d.jpg' }] },
+				duration: { milliseconds: 190000 },
+			}
+		}
+		fake.setProgress(200)
+		fake.emit('onprogress', 200)
+		const progressSwitchFrame = await waitForFrame(
+			(f) => f.type === 'stateChanged' && f.playback?.item?.uri === 'spotify:track:progress4'
+		)
+		expect(progressSwitchFrame.playback.item.name).toBe('Caught On Progress')
 	})
 })

@@ -34,6 +34,14 @@ export interface SpicetifyGlobal {
 	}
 	Platform?: {
 		PlayerAPI?: {
+			_state?: {
+				item?: Record<string, any> | null
+				isPaused?: boolean
+			} | null
+			_events?: {
+				addListener?: (event: string, cb: () => void) => void
+				removeListener?: (event: string, cb: () => void) => void
+			}
 			addToQueue?: (tracks: Array<{ uri: string }>) => Promise<void>
 			removeFromQueue?: (tracks: Array<{ uri: string }>) => Promise<void>
 			getQueue?: () => Promise<{
@@ -84,6 +92,7 @@ export interface SpotifyAdapter {
 	pause(): Promise<void>
 	resume(): Promise<void>
 	playback(deviceName: string): Promise<BridgePlayback | null>
+	currentStateKey(): string | null
 	queue(): Promise<BridgeTrack[]>
 	getUserName(): Promise<string | undefined>
 	notify(message: string, isError?: boolean): void
@@ -311,7 +320,7 @@ export function createSpicetifyAdapter(getSpicetify: () => SpicetifyGlobal): Spo
 
 		async playback(deviceName: string): Promise<BridgePlayback | null> {
 			const sp = getSpicetify()
-			const data = sp.Player?.data
+			const data = sp.Player?.data?.item ? sp.Player.data : (sp.Platform?.PlayerAPI?._state ?? sp.Player?.data)
 			if (!data || !data.item) return null
 			const itemUri = String(data.item.uri ?? '')
 			const isAd = itemUri.startsWith('spotify:ad:') || data.item.type === 'ad'
@@ -324,6 +333,14 @@ export function createSpicetifyAdapter(getSpicetify: () => SpicetifyGlobal): Spo
 				progressMs,
 				deviceName,
 			}
+		},
+
+		currentStateKey(): string | null {
+			const sp = getSpicetify()
+			const data = sp.Player?.data?.item ? sp.Player.data : (sp.Platform?.PlayerAPI?._state ?? sp.Player?.data)
+			if (!data || !data.item) return null
+			const uri = String(data.item.uri ?? '')
+			return `${uri}|${data.isPaused ? '0' : '1'}`
 		},
 
 		async queue(): Promise<BridgeTrack[]> {
@@ -355,9 +372,11 @@ export function createSpicetifyAdapter(getSpicetify: () => SpicetifyGlobal): Spo
 			const sp = getSpicetify()
 			sp.Player?.addEventListener?.('songchange', listener)
 			sp.Player?.addEventListener?.('onplaypause', listener)
+			sp.Platform?.PlayerAPI?._events?.addListener?.('update', listener)
 			return () => {
 				sp.Player?.removeEventListener?.('songchange', listener)
 				sp.Player?.removeEventListener?.('onplaypause', listener)
+				sp.Platform?.PlayerAPI?._events?.removeListener?.('update', listener)
 			}
 		},
 

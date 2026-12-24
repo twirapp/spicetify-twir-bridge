@@ -30,6 +30,8 @@ const DEFAULT_HEARTBEAT_MS = 10_000
 const SEEK_DETECT_THRESHOLD_MS = 1_500
 /** Throttle rapid seek pushes while dragging the progress bar. */
 const SEEK_PUSH_THROTTLE_MS = 250
+/** Short follow-up check after songchange/onplaypause in case Spicetify.Player.data updates 1 tick late. */
+const STATE_RESYNC_DELAY_MS = 100
 
 export function buildSocketUrl(serverUrl: string, apiKey: string): string {
 	const url = new URL(serverUrl)
@@ -45,9 +47,11 @@ export class TwirBridgeClient {
 	private shouldReconnect = false
 	private unsubscribePlayback: (() => void) | null = null
 	private unsubscribeProgress: (() => void) | null = null
+	private stateResyncTimer: ReturnType<typeof setTimeout> | null = null
 	private lastProgressMs: number | null = null
 	private lastProgressAtMs = 0
 	private lastProgressPlaying = false
+	private lastPushedStateKey: string | null = null
 	private lastSeekPushAtMs = 0
 	private listeners = new Set<StateListener>()
 	private snapshot: BridgeStateSnapshot = {
@@ -271,10 +275,15 @@ export class TwirBridgeClient {
 		this.sendFrame(ws, { type: 'stateChanged', playback })
 	}
 
-	private recordProgressBaseline(playback: { isPlaying: boolean; progressMs: number } | null): void {
+	private recordProgressBaseline(
+		playback: { item?: { uri?: string } | null; isPlaying: boolean; progressMs: number } | null
+	): void {
 		this.lastProgressPlaying = Boolean(playback?.isPlaying)
 		this.lastProgressMs = playback ? playback.progressMs : null
 		this.lastProgressAtMs = Date.now()
+		this.lastPushedStateKey = playback?.item?.uri
+			? `${playback.item.uri}|${playback.isPlaying ? '1' : '0'}`
+			: null
 	}
 
 	private stopHeartbeat(): void {
@@ -302,6 +311,10 @@ export class TwirBridgeClient {
 			clearTimeout(this.reconnectTimer)
 			this.reconnectTimer = null
 		}
+		if (this.stateResyncTimer !== null) {
+			clearTimeout(this.stateResyncTimer)
+			this.stateResyncTimer = null
+		}
 	}
 
 	private closeSocket(): void {
@@ -318,12 +331,29 @@ export class TwirBridgeClient {
 	private attachPlaybackListener(): void {
 		this.detachPlaybackListener()
 		this.unsubscribePlayback = this.spotify.subscribePlaybackChanges(() => {
-			if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-				void this.pushStateChanged(this.ws)
+			if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+			const ws = this.ws
+			void this.pushStateChanged(ws)
+			if (this.stateResyncTimer !== null) {
+				clearTimeout(this.stateResyncTimer)
 			}
+			// Spicetify.Player.data occasionally lags one tick behind songchange on rapid next/prev.
+			this.stateResyncTimer = setTimeout(() => {
+				this.stateResyncTimer = null
+				if (this.ws !== ws || ws.readyState !== WebSocket.OPEN) return
+				const currentKey = this.spotify.currentStateKey()
+				if (currentKey !== this.lastPushedStateKey) {
+					void this.pushStateChanged(ws)
+				}
+			}, STATE_RESYNC_DELAY_MS)
 		})
 		this.unsubscribeProgress = this.spotify.subscribeProgress((progressMs) => {
 			if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+			const currentKey = this.spotify.currentStateKey()
+			if (currentKey !== this.lastPushedStateKey) {
+				void this.pushStateChanged(this.ws)
+				return
+			}
 			const now = Date.now()
 			if (this.lastProgressMs === null) {
 				this.lastProgressMs = progressMs
@@ -349,8 +379,13 @@ export class TwirBridgeClient {
 		this.unsubscribePlayback = null
 		this.unsubscribeProgress?.()
 		this.unsubscribeProgress = null
+		if (this.stateResyncTimer !== null) {
+			clearTimeout(this.stateResyncTimer)
+			this.stateResyncTimer = null
+		}
 		this.lastProgressMs = null
 		this.lastProgressPlaying = false
+		this.lastPushedStateKey = null
 	}
 
 	private setState(
